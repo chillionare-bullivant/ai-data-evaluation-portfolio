@@ -1,39 +1,80 @@
 # AI Data Science Evaluation & Rubric Portfolio
 
-Reference implementations and deterministic checks for rolling conversion
-metrics and weekly cohort retention.
+Small, deterministic reference implementations for two analytics tasks: a trailing seven-calendar-day conversion metric at **UTC date** grain, and weekly signup-cohort retention at **cohort week x age week** grain. They are intended for data-science and SQL evaluation review, not as a scheduled ingestion platform.
 
-## Files
+## Architecture
 
-- **`rolling_conversion_7d.py`** — Builds a complete daily date index and
-  computes a trailing seven-calendar-day conversion rate from event-level
-  data. It handles unordered timestamps, duplicate user/day/type logs, sparse
-  dates, and zero-click windows. The metric uses distinct users with both a
-  click and conversion in the window, divided by distinct clickers. Dates are
-  interpreted in UTC.
-- **`cohort_retention_stem.sql`** — PostgreSQL query for Monday-starting
-  signup cohorts and activity weeks in `user_activity(user_id, event_time,
-  event_type)`. It deduplicates user-week activity, generates periods 0–4
-  (including inactive gaps), uses the inclusive cutoff `2026-12-07`, and
-  returns `NULL` retention counts and rates for incomplete right-censored
-  periods.
-- **`verify_cohort_retention.py`** — Python/pandas assertions for duplicate
-  activity, inactive gap weeks, right-censored periods, and post-cutoff
-  filtering. Run it with `python verify_cohort_retention.py`.
+- **Sources:** The Python functions accept pandas DataFrames of event rows. The cohort SQL reads a PostgreSQL `user_activity` table with `user_id`, `event_time`, and `event_type` columns.
+- **SQL transformation:** `cohort_retention_stem.sql` finds each user's first signup week, deduplicates activity to user-week, and returns periods 0–4 for each cohort. It marks periods incomplete at the inclusive `2026-12-07` cutoff as right-censored.
+- **Python processing:** `rolling_conversion_7d.py` builds a complete daily index between the first and last event dates and calculates distinct clickers and converters in each trailing seven-calendar-day window. `verify_cohort_retention.py` implements the cohort calculation in pandas and checks selected edge cases.
+- **Outputs:** The conversion function returns one row per UTC date with `clickers`, `converters`, and `conversion_rate`. The cohort query and verifier return one row per cohort week and period week, with cohort size, retained users, retention rate, and censoring status.
+- **Reruns:** These are deterministic calculations with no database writes or orchestration. The SQL is a read-only query; rerunning it does not append or mutate data.
 
-## Rolling conversion input
+### Repository Structure
 
-Pass a pandas `DataFrame` with `event_ts`, `user_id`, and `event_type`
-columns. `event_type` values are `click` or `conversion`. For example:
+```text
+├── cohort_retention_stem.sql
+├── rolling_conversion_7d.py
+├── verify_cohort_retention.py
+└── README.md
+```
 
-```python
+## Quickstart
+
+Clone the repository and create an isolated environment:
+
+```bash
+git clone https://github.com/chillionare-bullivant/ai-data-evaluation-portfolio.git
+cd ai-data-evaluation-portfolio
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+python -m pip install pandas numpy
+```
+
+Run the deterministic cohort checks:
+
+```bash
+python verify_cohort_retention.py
+```
+
+Try the rolling conversion function with sample events:
+
+```bash
+python - <<'PY'
 import pandas as pd
 from rolling_conversion_7d import rolling_conversion_7d
 
-events = pd.read_csv("events.csv")
-daily = rolling_conversion_7d(events)
+events = pd.DataFrame([
+    {"event_ts": "2026-01-01T10:00:00Z", "user_id": "u1", "event_type": "click"},
+    {"event_ts": "2026-01-03T10:00:00Z", "user_id": "u1", "event_type": "conversion"},
+    {"event_ts": "2026-01-03T12:00:00Z", "user_id": "u2", "event_type": "click"},
+])
+print(rolling_conversion_7d(events).to_string())
+PY
 ```
 
-Requires Python 3.9+, pandas, and NumPy. The cohort verifier accepts events
-with `user_id`, `event_time`, and `event_type` columns. The SQL query's
-`user_activity` table uses the same columns.
+The SQL is PostgreSQL-specific and expects `user_activity` to be loaded before execution; it does not create or populate that table. Its cutoff date is currently defined in the query.
+
+## Testing & Data Quality
+
+`verify_cohort_retention.py` runs on a small in-file fixture without database credentials or external data. It asserts a known retention result, a right-censored period, and exclusion of activity after the cutoff:
+
+```bash
+python verify_cohort_retention.py
+```
+
+The implementation and query also address duplicate user-week activity, inactive gaps in the cohort-period grid, incomplete periods, and zero-denominator protection. There is no separate pytest suite or automated SQL execution in this repository.
+
+## Design Trade-Offs
+
+| Decision | Chosen Approach | Alternative Considered | Why |
+|---|---|---|---|
+| Execution engine | pandas for the reference verifier and PostgreSQL SQL for the cohort query | A distributed processing framework | Keeps examples small, local, and easy to compare against evaluation cases. |
+| Metric grain | Distinct users per UTC date/window or cohort-week/period-week | Event-row counts | Avoids counting repeated user events as separate users and makes output grain explicit. |
+| Incomplete retention periods | Return `NULL` counts and rates for right-censored weeks | Treat incomplete weeks as zero retention | Distinguishes unavailable observation time from observed inactivity. |
+| Conversion definition | Count users with both a click and a conversion somewhere in the same trailing window | Attribute conversions to individual clicks | Provides a simple rolling-window metric; it is not event-level attribution. |
+
+## Limitations & Future Improvements
+
+- **Current limitations:** The conversion metric treats click and conversion as set membership within the same window, regardless of event order. The cohort SQL uses a fixed cutoff and a fixed five-period horizon. The repository has no dependency manifest, external fixture files, or automated SQL test runner.
+- **Planned improvements:** Parameterize the cutoff and period horizon, add focused pytest coverage for both metrics, and add reproducible SQL fixtures and execution checks for PostgreSQL.

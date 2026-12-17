@@ -1,98 +1,58 @@
-# AI Data Science Evaluation & Rubric Portfolio
+# ai-data-evaluation-portfolio
 
-Small, deterministic reference implementations for analytics and evaluation tasks: a trailing seven-calendar-day conversion metric at **UTC date** grain, weekly signup-cohort retention at **cohort week x age week** grain, and a privacy guardrail example for data minimization and PII redaction. They are intended for data-science and SQL evaluation review, not as a scheduled ingestion platform.
+A practical portfolio of **defensive Python and SQL data pipelines**, **automated `pytest` verification**, and **AI evaluation examples** built with a focus on data integrity, edge-case safety, and privacy-by-design.
 
-## Architecture
+Designed for technical reviewers, data engineering teams, and AI/ML evaluation platforms looking for reproducible, well-documented code.
 
-- **Sources:** The Python functions accept pandas DataFrames of event rows. The cohort SQL reads a PostgreSQL `user_activity` table with `user_id`, `event_time`, and `event_type` columns.
-- **SQL transformation:** `cohort_retention_stem.sql` finds each user's first signup week, deduplicates activity to user-week, and returns periods 0–4 for each cohort. It marks periods incomplete at the inclusive `2026-12-07` cutoff as right-censored.
-- **Python processing:** `rolling_conversion_7d.py` builds a complete daily index between the first and last event dates and calculates distinct clickers and converters in each trailing seven-calendar-day window. `verify_cohort_retention.py` implements the cohort calculation in pandas and checks selected edge cases.
-- **Privacy example:** `pii-guardrails/` contains a dependency-free Python and SQLite example with synthetic-only tests for field minimization, HMAC pseudonymization, and heuristic text redaction.
-- **Outputs:** The conversion function returns one row per UTC date with `clickers`, `converters`, and `conversion_rate`. The cohort query and verifier return one row per cohort week and period week, with cohort size, retained users, retention rate, and censoring status.
-- **Reruns:** The analytics examples are deterministic calculations with no orchestration. The cohort SQL is read-only; the privacy example intentionally writes sanitized rows when its ingestion function is called.
+---
 
-### Repository Structure
+## Modules Overview
 
-```text
-├── cohort_retention_stem.sql
-├── rolling_conversion_7d.py
-├── verify_cohort_retention.py
-├── pii-guardrails/
-│   ├── src/privacy_pipeline.py
-│   ├── sql/schema.sql
-│   ├── tests/test_privacy_pipeline.py
-│   └── README.md
-└── README.md
-```
+| Module | Focus | Key Guardrails |
+| :--- | :--- | :--- |
+| **`pii-guardrails`** | Privacy-by-design AI/data ingestion (Python + SQLite) | Lawful-basis label validation, salted HMAC-SHA256 pseudonymization, heuristic regex PII redaction (phones, emails, ID-length digits), and minimized storage schema. |
+| **`ledger-revenue-guardrails`** | Deterministic revenue aggregation (Python + SQLite) | Integer-cent accounting (no float drift), strict ISO-8601 date validation, parameterized SQL, and `COALESCE` null safety. |
+| **Cohort analysis & conversion** | Cohort retention and rolling conversion (PostgreSQL SQL + Python/pandas) | Weekly signup cohorts, right-censoring of incomplete periods, distinct-user aggregation, UTC-date conversion windows, and zero-denominator safety. |
+
+---
+
+## Engineering Principles
+
+* **Zero Real PII:** Repositories, CSVs, and tests use synthetic values and in-memory SQLite fixtures.
+* **Fail-Fast Validation:** Invalid dates, weak salts, missing or unsupported lawful-basis labels, and inverted ranges raise explicit exceptions rather than failing silently.
+* **Reproducible Testing:** The ledger and privacy modules have isolated `pytest` suites and clean connection teardown (`yield` / `finally`). The cohort verifier uses an in-file synthetic fixture with assertions.
+* **Transparent Limitations:** Regex redaction is heuristic and incomplete, pseudonymous tokens can remain linkable, and lawful-basis tags are engineering gates—not formal legal determinations.
+
+---
 
 ## Quickstart
 
-Clone the repository and create an isolated environment:
+Clone the repository and prepare the Python environment:
 
 ```bash
 git clone https://github.com/chillionare-bullivant/ai-data-evaluation-portfolio.git
 cd ai-data-evaluation-portfolio
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-python -m pip install pandas numpy
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+python -m pip install pandas numpy pytest
 ```
 
-Run the deterministic cohort checks:
+Run the cohort verifier and module test suites:
 
 ```bash
 python verify_cohort_retention.py
+(cd ledger-revenue-guardrails && python -m pip install -e ".[dev]" && pytest -v)
+(cd pii-guardrails && PYTHONPATH=src pytest -v)
 ```
 
-Try the rolling conversion function with sample events:
+The cohort SQL is PostgreSQL-specific and expects a `user_activity` table. The Python cohort verifier depends on `pandas` and `numpy`.
 
-```bash
-python - <<'PY'
-import pandas as pd
-from rolling_conversion_7d import rolling_conversion_7d
+## Verification Status
 
-events = pd.DataFrame([
-    {"event_ts": "2026-01-01T10:00:00Z", "user_id": "u1", "event_type": "click"},
-    {"event_ts": "2026-01-03T10:00:00Z", "user_id": "u1", "event_type": "conversion"},
-    {"event_ts": "2026-01-03T12:00:00Z", "user_id": "u2", "event_type": "click"},
-])
-print(rolling_conversion_7d(events).to_string())
-PY
-```
+* **`pii-guardrails`:** 7 targeted pytest tests; dependency-free Python/SQLite module.
+* **`ledger-revenue-guardrails`:** pytest coverage for integer-cent aggregation, null handling, date boundaries, malformed dates, and inverted ranges.
+* **Cohort verifier:** In-file assertions cover known retention, right-censoring, and exclusion of activity after the configured cutoff.
 
-The SQL is PostgreSQL-specific and expects `user_activity` to be loaded before execution; it does not create or populate that table. Its cutoff date is currently defined in the query.
+## Compliance Note
 
-Run the privacy example separately:
-
-```bash
-cd pii-guardrails
-python -m pip install pytest
-PYTHONPATH=src pytest -q
-```
-
-The privacy example demonstrates technical safeguards, not legal compliance.
-Its regex redaction is heuristic and its pseudonymous identifiers remain
-potentially linkable personal data.
-
-## Testing & Data Quality
-
-`verify_cohort_retention.py` runs on a small in-file fixture without database credentials or external data. It asserts a known retention result, a right-censored period, and exclusion of activity after the cutoff:
-
-```bash
-python verify_cohort_retention.py
-```
-
-The implementation and query also address duplicate user-week activity, inactive gaps in the cohort-period grid, incomplete periods, and zero-denominator protection. There is no separate pytest suite or automated SQL execution in this repository.
-
-## Design Trade-Offs
-
-| Decision | Chosen Approach | Alternative Considered | Why |
-|---|---|---|---|
-| Execution engine | pandas for the reference verifier and PostgreSQL SQL for the cohort query | A distributed processing framework | Keeps examples small, local, and easy to compare against evaluation cases. |
-| Metric grain | Distinct users per UTC date/window or cohort-week/period-week | Event-row counts | Avoids counting repeated user events as separate users and makes output grain explicit. |
-| Incomplete retention periods | Return `NULL` counts and rates for right-censored weeks | Treat incomplete weeks as zero retention | Distinguishes unavailable observation time from observed inactivity. |
-| Conversion definition | Count users with both a click and a conversion somewhere in the same trailing window | Attribute conversions to individual clicks | Provides a simple rolling-window metric; it is not event-level attribution. |
-
-## Limitations & Future Improvements
-
-- **Current limitations:** The conversion metric treats click and conversion as set membership within the same window, regardless of event order. The cohort SQL uses a fixed cutoff and a fixed five-period horizon. The repository has no dependency manifest, external fixture files, or automated SQL test runner.
-- **Planned improvements:** Parameterize the cutoff and period horizon, add focused pytest coverage for both metrics, and add reproducible SQL fixtures and execution checks for PostgreSQL.
+These privacy examples demonstrate technical practices such as data minimization, pseudonymization, and pre-processing redaction. The code is not a legal determination, compliance certification, or legal advice. Regex redaction is incomplete, and pseudonymized data may remain personal data. Assess applicable obligations—including the Kenya Data Protection Act, 2019 and relevant ODPC guidance—with qualified counsel for each processing activity.

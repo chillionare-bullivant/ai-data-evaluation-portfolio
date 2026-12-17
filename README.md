@@ -9,7 +9,7 @@ Small, deterministic reference implementations for analytics and evaluation task
 - **Python processing:** `rolling_conversion_7d.py` builds a complete daily index between the first and last event dates and calculates distinct clickers and converters in each trailing seven-calendar-day window. `verify_cohort_retention.py` implements the cohort calculation in pandas and checks selected edge cases.
 - **Privacy example:** `pii-guardrails/` contains a dependency-free Python and SQLite example with synthetic-only tests for field minimization, HMAC pseudonymization, and heuristic text redaction.
 - **Outputs:** The conversion function returns one row per UTC date with `clickers`, `converters`, and `conversion_rate`. The cohort query and verifier return one row per cohort week and period week, with cohort size, retained users, retention rate, and censoring status.
-- **Reruns:** These are deterministic calculations with no database writes or orchestration. The SQL is a read-only query; rerunning it does not append or mutate data.
+- **Reruns:** The analytics examples are deterministic calculations with no orchestration. The cohort SQL is read-only; the privacy example intentionally writes sanitized rows when its ingestion function is called.
 
 ### Repository Structure
 

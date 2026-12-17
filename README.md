@@ -1,12 +1,13 @@
 # AI Data Science Evaluation & Rubric Portfolio
 
-Small, deterministic reference implementations for two analytics tasks: a trailing seven-calendar-day conversion metric at **UTC date** grain, and weekly signup-cohort retention at **cohort week x age week** grain. They are intended for data-science and SQL evaluation review, not as a scheduled ingestion platform.
+Small, deterministic reference implementations for analytics and evaluation tasks: a trailing seven-calendar-day conversion metric at **UTC date** grain, weekly signup-cohort retention at **cohort week x age week** grain, and a privacy guardrail example for data minimization and PII redaction. They are intended for data-science and SQL evaluation review, not as a scheduled ingestion platform.
 
 ## Architecture
 
 - **Sources:** The Python functions accept pandas DataFrames of event rows. The cohort SQL reads a PostgreSQL `user_activity` table with `user_id`, `event_time`, and `event_type` columns.
 - **SQL transformation:** `cohort_retention_stem.sql` finds each user's first signup week, deduplicates activity to user-week, and returns periods 0–4 for each cohort. It marks periods incomplete at the inclusive `2026-12-07` cutoff as right-censored.
 - **Python processing:** `rolling_conversion_7d.py` builds a complete daily index between the first and last event dates and calculates distinct clickers and converters in each trailing seven-calendar-day window. `verify_cohort_retention.py` implements the cohort calculation in pandas and checks selected edge cases.
+- **Privacy example:** `pii-guardrails/` contains a dependency-free Python and SQLite example with synthetic-only tests for field minimization, HMAC pseudonymization, and heuristic text redaction.
 - **Outputs:** The conversion function returns one row per UTC date with `clickers`, `converters`, and `conversion_rate`. The cohort query and verifier return one row per cohort week and period week, with cohort size, retained users, retention rate, and censoring status.
 - **Reruns:** These are deterministic calculations with no database writes or orchestration. The SQL is a read-only query; rerunning it does not append or mutate data.
 
@@ -16,6 +17,11 @@ Small, deterministic reference implementations for two analytics tasks: a traili
 ├── cohort_retention_stem.sql
 ├── rolling_conversion_7d.py
 ├── verify_cohort_retention.py
+├── pii-guardrails/
+│   ├── src/privacy_pipeline.py
+│   ├── sql/schema.sql
+│   ├── tests/test_privacy_pipeline.py
+│   └── README.md
 └── README.md
 ```
 
@@ -54,6 +60,18 @@ PY
 ```
 
 The SQL is PostgreSQL-specific and expects `user_activity` to be loaded before execution; it does not create or populate that table. Its cutoff date is currently defined in the query.
+
+Run the privacy example separately:
+
+```bash
+cd pii-guardrails
+python -m pip install pytest
+PYTHONPATH=src pytest -q
+```
+
+The privacy example demonstrates technical safeguards, not legal compliance.
+Its regex redaction is heuristic and its pseudonymous identifiers remain
+potentially linkable personal data.
 
 ## Testing & Data Quality
 
